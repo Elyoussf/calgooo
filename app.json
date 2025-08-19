@@ -1,0 +1,115 @@
+{
+  "expo": {
+    "name": "calgooo",
+    "slug": "calgooo",
+    "version": "1.0.0",
+    "orientation": "portrait",
+   
+    "scheme": "calgooo",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {
+      "infoPlist": {
+        "NSMotionUsageDescription": "Calgooo uses motion data to count your steps."
+      },
+      "supportsTablet": true
+    },
+    "android": {
+      "permissions": [
+        "ACTIVITY_RECOGNITION",
+        "ACTIVITY_RECOGNITION"
+      ],
+      "adaptiveIcon": {
+        
+        "backgroundColor": "#ffffff"
+      },
+      "edgeToEdgeEnabled": true,
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "data": [
+            {
+              "scheme": "calgooo"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        },
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "https",
+              "host": "calgooo.com"
+            },
+            {
+              "scheme": "https",
+              "host": "www.calgooo.com"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        },
+        {
+          "action": "VIEW",
+          "data": [
+            {
+              "scheme": "calgooo"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        },
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "https",
+              "host": "calgooo.com"
+            },
+            {
+              "scheme": "https",
+              "host": "www.calgooo.com"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        }
+      ],
+      "package": "com.anonymous.calgooo"
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "static",
+     
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain",
+          "backgroundColor": "#ffffff"
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "API_BASE_URL": "http://192.168.8.4:4000"
+    }
+  }
+}

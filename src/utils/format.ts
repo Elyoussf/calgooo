@@ -1,0 +1,1 @@
+export const kcals = (n: number) => `${Math.round(n)} kcal`;
