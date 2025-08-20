@@ -1,59 +1,55 @@
-import Button from '@/components/Button';
 import Card from '@/components/Card';
-import Chip from '@/components/Chip';
-import Sparkline from '@/components/Sparkline';
 import TopBar from '@/components/TopBar';
-import { useHydration } from '@/hooks/useHydration';
-import { useWeight } from '@/hooks/useWeight';
 import { useTheme } from '@/theme';
 import { useState } from 'react';
 import { Modal, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 
 export default function Profile() {
   const { colors, spacing } = useTheme();
-  const { water, addGlass } = useHydration();
-  const { data, addPoint } = useWeight();
 
   // Profile state
   const [profile, setProfile] = useState({
     gender: 'Male',
     age: 28,
     height: 175, // cm
-    weight: 70, // kg
+    weight: 70,  // kg
     timezone: 'Europe/London'
   });
 
   // Modal states
-  const [editingField, setEditingField] = useState(null);
+  const [editingField, setEditingField] = useState<null | 'gender' | 'age' | 'height' | 'weight' | 'timezone'>(null);
   const [tempValue, setTempValue] = useState('');
-  const [heightUnit, setHeightUnit] = useState('cm'); // 'cm' or 'ft'
-  const [weightUnit, setWeightUnit] = useState('kg'); // 'kg' or 'lbs'
+  const [heightUnit, setHeightUnit] = useState<'cm' | 'ft'>('cm');
+  const [weightUnit, setWeightUnit] = useState<'kg' | 'lbs'>('kg');
 
-  // Conversion functions
-  const cmToFeet = (cm) => {
+  // Conversions
+  const cmToFeet = (cm: number) => {
     const totalInches = cm / 2.54;
     const feet = Math.floor(totalInches / 12);
     const inches = Math.round(totalInches % 12);
     return `${feet}'${inches}"`;
   };
+  const kgToLbs = (kg: number) => Math.round(kg * 2.20462);
 
-  const kgToLbs = (kg) => Math.round(kg * 2.20462);
-
-  const openEditModal = (field, currentValue) => {
+  // Edit helpers
+  const openEditModal = (field: NonNullable<typeof editingField>, currentValue: string | number) => {
     setEditingField(field);
-    setTempValue(currentValue.toString());
+    setTempValue(String(currentValue));
   };
 
   const saveEdit = () => {
-    if (!tempValue.trim()) return;
-    
-    let value = tempValue;
-    if (editingField === 'age' || editingField === 'height' || editingField === 'weight') {
-      value = parseFloat(tempValue);
-      if (isNaN(value) || value <= 0) return;
+    if (!tempValue.trim() || !editingField) return;
+
+    let value: string | number = tempValue;
+    const isNumeric = editingField === 'age' || editingField === 'height' || editingField === 'weight';
+
+    if (isNumeric) {
+      const n = parseFloat(tempValue);
+      if (isNaN(n) || n <= 0) return;
+      value = n;
     }
-    
-    setProfile({ ...profile, [editingField]: value });
+
+    setProfile(prev => ({ ...prev, [editingField]: value } as any));
     setEditingField(null);
     setTempValue('');
   };
@@ -63,7 +59,7 @@ export default function Profile() {
     setTempValue('');
   };
 
-  const genders = ['Male', 'Female', 'Other'];
+  const genders = ['Male', 'Female', 'Other'] as const;
   const timezones = [
     'Europe/London', 'Europe/Paris', 'Europe/Berlin', 'Europe/Rome',
     'America/New_York', 'America/Los_Angeles', 'America/Chicago',
@@ -74,18 +70,18 @@ export default function Profile() {
     <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ padding: spacing(2) }}>
       <TopBar title="Profile" subtitle="Your personal details" />
 
-      {/* Personal Details */}
+      {/* Personal Details ONLY */}
       <Card title="Personal Details">
         <View style={{ gap: spacing(2) }}>
           {/* Gender */}
-          <TouchableOpacity 
+          <TouchableOpacity
             style={{
               flexDirection: 'row',
               justifyContent: 'space-between',
               alignItems: 'center',
               paddingVertical: spacing(1),
               borderBottomWidth: 1,
-              borderBottomColor: colors.border || colors.text + '20'
+              borderBottomColor: colors.border || (colors.text + '20')
             }}
             onPress={() => openEditModal('gender', profile.gender)}
           >
@@ -94,20 +90,20 @@ export default function Profile() {
               <Text style={{ color: colors.text, fontSize: 16 }}>Gender</Text>
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing(1) }}>
-              <Text style={{ color: colors.textSecondary || colors.text, fontSize: 16 }}>{profile.gender}</Text>
+              <Text style={{ color: (colors as any).textSecondary || colors.text, fontSize: 16 }}>{profile.gender}</Text>
               <Text style={{ color: colors.primary, fontSize: 16 }}>✏️</Text>
             </View>
           </TouchableOpacity>
 
           {/* Age */}
-          <TouchableOpacity 
+          <TouchableOpacity
             style={{
               flexDirection: 'row',
               justifyContent: 'space-between',
               alignItems: 'center',
               paddingVertical: spacing(1),
               borderBottomWidth: 1,
-              borderBottomColor: colors.border || colors.text + '20'
+              borderBottomColor: colors.border || (colors.text + '20')
             }}
             onPress={() => openEditModal('age', profile.age)}
           >
@@ -116,20 +112,20 @@ export default function Profile() {
               <Text style={{ color: colors.text, fontSize: 16 }}>Age</Text>
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing(1) }}>
-              <Text style={{ color: colors.textSecondary || colors.text, fontSize: 16 }}>{profile.age} years</Text>
+              <Text style={{ color: (colors as any).textSecondary || colors.text, fontSize: 16 }}>{profile.age} years</Text>
               <Text style={{ color: colors.primary, fontSize: 16 }}>✏️</Text>
             </View>
           </TouchableOpacity>
 
           {/* Height */}
-          <TouchableOpacity 
+          <TouchableOpacity
             style={{
               flexDirection: 'row',
               justifyContent: 'space-between',
               alignItems: 'center',
               paddingVertical: spacing(1),
               borderBottomWidth: 1,
-              borderBottomColor: colors.border || colors.text + '20'
+              borderBottomColor: colors.border || (colors.text + '20')
             }}
             onPress={() => openEditModal('height', profile.height)}
           >
@@ -139,7 +135,7 @@ export default function Profile() {
             </View>
             <View style={{ alignItems: 'flex-end' }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing(1) }}>
-                <Text style={{ color: colors.textSecondary || colors.text, fontSize: 16 }}>
+                <Text style={{ color: (colors as any).textSecondary || colors.text, fontSize: 16 }}>
                   {heightUnit === 'cm' ? `${profile.height} cm` : cmToFeet(profile.height)}
                 </Text>
                 <Text style={{ color: colors.primary, fontSize: 16 }}>✏️</Text>
@@ -153,14 +149,14 @@ export default function Profile() {
           </TouchableOpacity>
 
           {/* Weight */}
-          <TouchableOpacity 
+          <TouchableOpacity
             style={{
               flexDirection: 'row',
               justifyContent: 'space-between',
               alignItems: 'center',
               paddingVertical: spacing(1),
               borderBottomWidth: 1,
-              borderBottomColor: colors.border || colors.text + '20'
+              borderBottomColor: colors.border || (colors.text + '20')
             }}
             onPress={() => openEditModal('weight', profile.weight)}
           >
@@ -170,7 +166,7 @@ export default function Profile() {
             </View>
             <View style={{ alignItems: 'flex-end' }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing(1) }}>
-                <Text style={{ color: colors.textSecondary || colors.text, fontSize: 16 }}>
+                <Text style={{ color: (colors as any).textSecondary || colors.text, fontSize: 16 }}>
                   {weightUnit === 'kg' ? `${profile.weight} kg` : `${kgToLbs(profile.weight)} lbs`}
                 </Text>
                 <Text style={{ color: colors.primary, fontSize: 16 }}>✏️</Text>
@@ -184,7 +180,7 @@ export default function Profile() {
           </TouchableOpacity>
 
           {/* Timezone */}
-          <TouchableOpacity 
+          <TouchableOpacity
             style={{
               flexDirection: 'row',
               justifyContent: 'space-between',
@@ -198,44 +194,17 @@ export default function Profile() {
               <Text style={{ color: colors.text, fontSize: 16 }}>Timezone</Text>
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing(1) }}>
-              <Text style={{ color: colors.textSecondary || colors.text, fontSize: 16 }}>{profile.timezone}</Text>
+              <Text style={{ color: (colors as any).textSecondary || colors.text, fontSize: 16 }}>{profile.timezone}</Text>
               <Text style={{ color: colors.primary, fontSize: 16 }}>✏️</Text>
             </View>
           </TouchableOpacity>
         </View>
       </Card>
 
-      {/* Streaks & Badges */}
-      <Card title="Streaks & Badges">
-        <View style={{ flexDirection: 'row', gap: spacing(1), flexWrap: 'wrap' }}>
-          <Chip label="🔥 7-day Streak" />
-          <Chip label="🥇 Protein Pro" />
-          <Chip label="💧 Hydration Hero" />
-        </View>
-      </Card>
-
-      {/* Hydration */}
-      <Card title={`Hydration: ${water} glasses`}>
-        <Button label="Add Water" onPress={addGlass} />
-      </Card>
-
-      {/* Weight Tracking */}
-      <Card title="Weight (7d)">
-        <Sparkline points={data} height={48} />
-        <View style={{ marginTop: spacing(1) }}>
-          <Button label="Add +0.2kg" onPress={() => addPoint(0.2)} variant="ghost" />
-        </View>
-      </Card>
-
-      {/* Theme */}
-      <Card title="Theme">
-        <Chip label="Toggle in top-right ☀️/🌙" />
-      </Card>
-
       {/* Edit Modal */}
       <Modal
-        visible={editingField !== null}
-        transparent={true}
+        visible={!!editingField}
+        transparent
         animationType="slide"
         onRequestClose={cancelEdit}
       >
@@ -246,7 +215,7 @@ export default function Profile() {
           alignItems: 'center'
         }}>
           <View style={{
-            backgroundColor: colors.cardBg || colors.bg,
+            backgroundColor: (colors as any).cardBg || colors.bg,
             padding: spacing(3),
             borderRadius: 12,
             width: '85%',
@@ -260,7 +229,7 @@ export default function Profile() {
               marginBottom: spacing(2),
               textAlign: 'center'
             }}>
-              Edit {editingField?.charAt(0).toUpperCase() + editingField?.slice(1)}
+              Edit {editingField ? editingField.charAt(0).toUpperCase() + editingField.slice(1) : ''}
             </Text>
 
             {editingField === 'gender' ? (
@@ -273,7 +242,7 @@ export default function Profile() {
                       backgroundColor: tempValue === gender ? colors.primary + '20' : 'transparent',
                       borderRadius: 8,
                       borderWidth: 1,
-                      borderColor: tempValue === gender ? colors.primary : colors.border || colors.text + '20'
+                      borderColor: tempValue === gender ? colors.primary : (colors.border || colors.text + '20')
                     }}
                     onPress={() => setTempValue(gender)}
                   >
@@ -292,7 +261,7 @@ export default function Profile() {
                         backgroundColor: tempValue === tz ? colors.primary + '20' : 'transparent',
                         borderRadius: 8,
                         borderWidth: 1,
-                        borderColor: tempValue === tz ? colors.primary : colors.border || colors.text + '20'
+                        borderColor: tempValue === tz ? colors.primary : (colors.border || colors.text + '20')
                       }}
                       onPress={() => setTempValue(tz)}
                     >
@@ -309,21 +278,21 @@ export default function Profile() {
                   borderRadius: 8,
                   padding: spacing(2),
                   color: colors.text,
-                  backgroundColor: colors.inputBg || colors.bg,
+                  backgroundColor: (colors as any).inputBg || colors.bg,
                   fontSize: 16
                 }}
                 value={tempValue}
                 onChangeText={setTempValue}
-                placeholder={`Enter ${editingField}`}
-                placeholderTextColor={colors.textSecondary || colors.text + '60'}
-                keyboardType={['age', 'height', 'weight'].includes(editingField) ? 'numeric' : 'default'}
+                placeholder={`Enter ${editingField || ''}`}
+                placeholderTextColor={(colors as any).textSecondary || colors.text + '60'}
+                keyboardType={(editingField === 'age' || editingField === 'height' || editingField === 'weight') ? 'numeric' : 'default'}
                 autoFocus
               />
             )}
 
-            <View style={{ 
-              flexDirection: 'row', 
-              gap: spacing(2), 
+            <View style={{
+              flexDirection: 'row',
+              gap: spacing(2),
               marginTop: spacing(3),
               justifyContent: 'space-between'
             }}>
@@ -332,14 +301,14 @@ export default function Profile() {
                   flex: 1,
                   padding: spacing(2),
                   borderRadius: 8,
-                  backgroundColor: colors.textSecondary || colors.text + '20',
+                  backgroundColor: (colors as any).textSecondary || colors.text + '20',
                   alignItems: 'center'
                 }}
                 onPress={cancelEdit}
               >
                 <Text style={{ color: colors.text, fontWeight: '500' }}>Cancel</Text>
               </TouchableOpacity>
-              
+
               <TouchableOpacity
                 style={{
                   flex: 1,

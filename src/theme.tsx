@@ -8,7 +8,7 @@ const darkColors = {
 };
 const lightColors = {
   bg: '#FFFFFF', surface: '#FFFFFF', surfaceElev: '#F7F9FC',
-  text: '#0B0F14', muted: '#5C6A78', primary: '#1967D2', success: '#188038', danger: '#D93025', border: '#E3E8EF'
+  text: '#46484bff', muted: '#5C6A78', primary: '#1967D2', success: '#188038', danger: '#D93025', border: '#E3E8EF'
 };
 
 export type Theme = {
@@ -22,7 +22,7 @@ export type Theme = {
 const ThemeCtx = createContext<Theme | null>(null);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [isDark, setIsDark] = useState(true);
+  const [isDark, setIsDark] = useState(false);
   const [fade] = useState(() => new Animated.Value(1));
 
   const colors = isDark ? darkColors : lightColors;

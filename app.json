@@ -90,8 +90,7 @@
     },
     "web": {
       "bundler": "metro",
-      "output": "static",
-     
+      "output": "static"
     },
     "plugins": [
       "expo-router",
@@ -109,7 +108,7 @@
       "typedRoutes": true
     },
     "extra": {
-      "API_BASE_URL": "http://192.168.8.4:4000"
+      "API_BASE_URL": "http://192.168.8.10:4000"
     }
   }
 }

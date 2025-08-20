@@ -1,14 +1,16 @@
 import { useTheme } from '@/theme';
+import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Activity, Camera as CameraIcon, Image as ImageIcon, Plus } from 'lucide-react-native';
+import { Activity, ArrowDownRight, Camera as CameraIcon, Image as ImageIcon, Plus, Sparkles, Utensils } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
   Easing,
   Image,
+  LayoutChangeEvent,
   Pressable,
   RefreshControl,
   StyleSheet as RNStyleSheet,
@@ -20,7 +22,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Circle } from 'react-native-svg';
+import Svg, { Circle, Defs, Mask, Rect } from 'react-native-svg';
 import { API } from '../../src/lib/api';
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
@@ -33,16 +35,18 @@ const todayISO = () => new Date().toISOString().slice(0, 10);
 
 export default function Home() {
   const insets = useSafeAreaInsets();
-  const { height: WINDOW_H } = useWindowDimensions();
+  const tabH = useBottomTabBarHeight?.() ?? 0; // real tab bar height
+  const SAFE_BOTTOM = Math.max(insets.bottom, 12) + tabH;
+
+  const { height: WINDOW_H, width: WINDOW_W } = useWindowDimensions();
   const { colors } = useTheme();
 
   // ---------- Sheet sizing ----------
-  const TAB_BAR_APPROX = 56;
   const FULL_SHEET = useMemo(
-    () => Math.round(Math.min(WINDOW_H * 0.92, WINDOW_H - (TAB_BAR_APPROX + insets.bottom + 12))),
+    () => Math.round(Math.min(WINDOW_H * 0.92, WINDOW_H - (56 + insets.bottom + 12))),
     [WINDOW_H, insets.bottom]
   );
-  const CHOOSER_SHEET = Math.round(220 + insets.bottom);
+  const CHOOSER_SHEET = Math.round(220 + SAFE_BOTTOM);
   const getOpenY = (h: number) => WINDOW_H - h;
 
   const transY = useRef(new Animated.Value(WINDOW_H + 40)).current;
@@ -76,7 +80,7 @@ export default function Home() {
     });
   };
 
-  // ---------- Today data from server ----------
+  // ---------- Today data ----------
   const [meals, setMeals] = useState<{
     id: string; type: MealType; title: string; imageAbsoluteUrl?: string | null;
     macros: { caloriesKcal: number; proteinG: number; carbsG: number; fatG: number; fiberG: number };
@@ -98,8 +102,7 @@ export default function Home() {
         fat: r.totals.fatG,
         fiber: r.totals.fiberG,
       });
-    } catch (e) {
-      console.warn('getMeals error', e);
+    } catch {
       setMeals([]);
       setTotals({ calories: 0, protein: 0, carbs: 0, fat: 0, fiber: 0 });
     } finally {
@@ -150,8 +153,6 @@ export default function Home() {
       const p = await camRef.current.takePictureAsync({ quality: 0.8 } as any);
       setLocalPhoto({ uri: p.uri! });
       await runAnalyze(p.uri!, 'Camera');
-    } catch (e) {
-      console.log('takePhoto error', e);
     } finally { setBusy(false); }
   };
 
@@ -187,7 +188,7 @@ export default function Home() {
       setSuggestions(res.suggestions || []);
       if (res?.image?.absoluteUrl) setServerPhotoUrl(res.image.absoluteUrl);
       if (res.suggestions?.length) applyFromSuggestion(res.suggestions[0]);
-    } catch (e: any) {
+    } catch {
       setAnalyzeError('Could not analyze this image. You can still log it manually.');
       const fb = { id: 'fb', foodName: 'Meal', serving: '1 serving', confidence: 0.4,
         macros: { caloriesKcal: 400, proteinG: 20, carbsG: 45, fatG: 12, fiberG: 6 } };
@@ -201,7 +202,7 @@ export default function Home() {
 
   const commitAdd = async () => {
     try {
-      const res = await API.logMeal({
+      await API.logMeal({
         date: todayISO(),
         type: mealType,
         title: suggestions.find(s => s.id === selectedId)?.foodName || 'Meal',
@@ -214,14 +215,19 @@ export default function Home() {
           fiberG: Math.round(edit.fiber),
         },
       });
-
-      // Update UI from server response
       await fetchToday();
-    } catch (e) {
-      console.warn('logMeal error', e);
     } finally {
       closeSheet();
     }
+  };
+
+  const isEmpty = !loading && meals.length === 0;
+
+  // ---------- FAB exact coordinates (fix misalignment) ----------
+  const [fabRect, setFabRect] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
+  const onFabLayout = (e: LayoutChangeEvent) => {
+    // x/y are relative to the same parent as the overlay (root container), so they match overlay coordinates.
+    setFabRect(e.nativeEvent.layout);
   };
 
   return (
@@ -242,38 +248,42 @@ export default function Home() {
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.muted} />}
       >
-        {/* Main Calorie Ring */}
-        <View style={styles.mainRingSection}>
-          <MacroRing
-            label="Calories"
-            current={totals.calories}
-            goal={2200}
-            color={colors.primary}
-            size={200}
-            strokeWidth={12}
-            anim={ringAnim}
-            textColor={colors.text}
-            subTextColor={colors.muted}
-            trackColor={colors.surfaceElev}
-          />
-          <View style={[styles.remainingBadge, { backgroundColor: colors.surface, borderColor: colors.border, shadowColor: colors.text }]}>
-            <Text style={[styles.remainingText, { color: colors.muted }]}>{Math.max(0, 2200 - totals.calories)} left</Text>
-          </View>
-        </View>
+        {!isEmpty && (
+          <>
+            {/* Main Calorie Ring */}
+            <View style={styles.mainRingSection}>
+              <MacroRing
+                label="Calories"
+                current={totals.calories}
+                goal={2200}
+                color={colors.primary}
+                size={200}
+                strokeWidth={12}
+                anim={ringAnim}
+                textColor={colors.text}
+                subTextColor={colors.muted}
+                trackColor={colors.surfaceElev}
+              />
+              <View style={[styles.remainingBadge, { backgroundColor: colors.surface, borderColor: colors.border, shadowColor: colors.text }]}>
+                <Text style={[styles.remainingText, { color: colors.muted }]}>{Math.max(0, 2200 - totals.calories)} left</Text>
+              </View>
+            </View>
 
-        {/* Macros card */}
-        <View style={[styles.macroCard, { backgroundColor: colors.surface, borderColor: colors.border, shadowColor: colors.text }]}>
-          <View style={styles.macroHeader}>
-            <Activity size={20} color={colors.text} />
-            <Text style={[styles.macroTitle, { color: colors.text }]}>Macros</Text>
-          </View>
-          <View style={[styles.macroRings, { gap: 12, flexWrap: 'wrap' }]}>
-            <MacroRing label="Protein" current={totals.protein} goal={110} color={colors.success} size={80} strokeWidth={6} anim={ringAnim} textColor={colors.text} subTextColor={colors.muted} trackColor={colors.surfaceElev} />
-            <MacroRing label="Carbs"   current={totals.carbs}   goal={275} color={colors.primary} size={80} strokeWidth={6} anim={ringAnim} textColor={colors.text} subTextColor={colors.muted} trackColor={colors.surfaceElev} />
-            <MacroRing label="Fat"     current={totals.fat}     goal={73}  color={colors.danger}  size={80} strokeWidth={6} anim={ringAnim} textColor={colors.text} subTextColor={colors.muted} trackColor={colors.surfaceElev} />
-            <MacroRing label="Fiber"   current={totals.fiber}   goal={30}  color={colors.success} size={80} strokeWidth={6} anim={ringAnim} textColor={colors.text} subTextColor={colors.muted} trackColor={colors.surfaceElev} />
-          </View>
-        </View>
+            {/* Macros card */}
+            <View style={[styles.macroCard, { backgroundColor: colors.surface, borderColor: colors.border, shadowColor: colors.text }]}>
+              <View style={styles.macroHeader}>
+                <Activity size={20} color={colors.text} />
+                <Text style={[styles.macroTitle, { color: colors.text }]}>Macros</Text>
+              </View>
+              <View style={[styles.macroRings, { gap: 12, flexWrap: 'wrap' }]}>
+                <MacroRing label="Protein" current={totals.protein} goal={110} color={colors.success} size={80} strokeWidth={6} anim={ringAnim} textColor={colors.text} subTextColor={colors.muted} trackColor={colors.surfaceElev} />
+                <MacroRing label="Carbs"   current={totals.carbs}   goal={275} color={colors.primary} size={80} strokeWidth={6} anim={ringAnim} textColor={colors.text} subTextColor={colors.muted} trackColor={colors.surfaceElev} />
+                <MacroRing label="Fat"     current={totals.fat}     goal={73}  color={colors.danger}  size={80} strokeWidth={6} anim={ringAnim} textColor={colors.text} subTextColor={colors.muted} trackColor={colors.surfaceElev} />
+                <MacroRing label="Fiber"   current={totals.fiber}   goal={30}  color={colors.success} size={80} strokeWidth={6} anim={ringAnim} textColor={colors.text} subTextColor={colors.muted} trackColor={colors.surfaceElev} />
+              </View>
+            </View>
+          </>
+        )}
 
         {/* Meals for Today */}
         {loading ? (
@@ -281,7 +291,7 @@ export default function Home() {
         ) : meals.length > 0 ? (
           <View style={styles.mealsSection}>
             <View style={styles.mealsHeader}>
-              <Text style={[styles.mealsTitle, { color: colors.text }]}>Today’s Meals</Text>
+              <Text style={[styles.mealsTitle, { color: colors.text }]}>Today's Meals</Text>
               <TouchableOpacity style={[styles.addButton, { backgroundColor: colors.surfaceElev }]} onPress={openChooser}>
                 <Plus size={16} color={colors.muted} />
               </TouchableOpacity>
@@ -312,19 +322,38 @@ export default function Home() {
             </View>
           </View>
         ) : (
-          <EmptyToday colors={colors} onPressScan={openChooser} />
+          <EmptyToday colors={colors} onPressScan={openChooser} windowWidth={WINDOW_W} windowHeight={WINDOW_H} />
         )}
       </ScrollView>
 
-      {/* FAB */}
-      <TouchableOpacity style={[styles.floatingButton, { backgroundColor: colors.text, position: 'absolute', bottom: 24, right: 24 }]} onPress={openChooser} activeOpacity={0.9}>
-        <CameraIcon size={28} color={colors.bg} />
-      </TouchableOpacity>
+      {/* FAB wrapper (we measure THIS for exact spotlight alignment) */}
+      <View
+        onLayout={onFabLayout}
+        style={{ position: 'absolute', bottom: 24 + tabH, right: 24, width: 64, height: 64 }}
+        pointerEvents="box-none"
+      >
+        <TouchableOpacity style={[styles.floatingButton, { backgroundColor: colors.text }]} onPress={openChooser} activeOpacity={0.9}>
+          <CameraIcon size={28} color={colors.bg} />
+        </TouchableOpacity>
+      </View>
 
-      {/* Backdrop */}
+      {/* Spotlight overlay (dims everything except a circular hole over the real FAB) */}
+      {isEmpty && fabRect && (
+        <SpotlightOverlay
+          colors={colors}
+          windowWidth={WINDOW_W}
+          windowHeight={WINDOW_H}
+          fabRect={fabRect}
+        />
+      )}
+
+      {/* Backdrop (for sheet only) */}
       <Animated.View
         pointerEvents={sheetVisible ? 'auto' : 'none'}
-        style={[RNStyleSheet.absoluteFillObject, { backgroundColor: '#000', opacity: backdrop.interpolate({ inputRange: [0, 1], outputRange: [0, 0.55] }) }]}
+        style={[
+          RNStyleSheet.absoluteFillObject,
+          { backgroundColor: '#000', opacity: backdrop.interpolate({ inputRange: [0, 1], outputRange: [0, 0.55] }) }
+        ]}
       >
         <Pressable style={{ flex: 1 }} onPress={closeSheet} />
       </Animated.View>
@@ -340,7 +369,7 @@ export default function Home() {
 
           {/* Modes */}
           {mode === 'chooser' && (
-            <View style={{ paddingHorizontal: 20, paddingBottom: 12 + insets.bottom, gap: 12 }}>
+            <View style={{ paddingHorizontal: 20, paddingBottom: SAFE_BOTTOM, gap: 12 }}>
               <Text style={{ fontSize: 18, fontWeight: '800', color: colors.text, marginBottom: 8 }}>Add from…</Text>
               <TouchableOpacity onPress={ensureCamera} activeOpacity={0.9} style={[styles.sourceRow, { borderColor: colors.border, backgroundColor: colors.surface }]}>
                 <View style={[styles.sourceIcon, { backgroundColor: colors.surfaceElev }]}><CameraIcon size={18} color={colors.text} /></View>
@@ -364,8 +393,8 @@ export default function Home() {
                   <Text style={styles.overlayPillText}>Cancel</Text>
                 </Pressable>
               </View>
-              <LinearGradient colors={['transparent', 'rgba(0,0,0,0.5)']} style={styles.bottomGradient} start={{ x: 0.5, y: 0 }} end={{ x: 0.5, y: 1 }} />
-              <View style={[styles.camOverlayBottom, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+              <LinearGradient colors={['transparent', 'rgba(146, 135, 135, 0.5)']} style={styles.bottomGradient} start={{ x: 0.5, y: 0 }} end={{ x: 0.5, y: 1 }} />
+              <View style={[styles.camOverlayBottom, { paddingBottom: SAFE_BOTTOM }]}>
                 <TouchableOpacity onPress={busy ? undefined : takePhoto} activeOpacity={0.9} style={[styles.shutter, busy && { opacity: 0.7 }]}>
                   <View style={styles.shutterOuter}>{busy ? <ActivityIndicator color="#000" /> : <View style={styles.shutterInner} />}</View>
                 </TouchableOpacity>
@@ -375,7 +404,7 @@ export default function Home() {
 
           {mode === 'review' && (
             <>
-              <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20, paddingBottom: 16 + insets.bottom + 88, gap: 16 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20, paddingBottom: SAFE_BOTTOM + 76, gap: 16 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
                 <Text style={{ color: colors.text, fontSize: 20, fontWeight: '800' }}>Review & Log</Text>
                 <Text style={{ color: colors.muted }}>{analyzeError || 'Choose a match, tweak macros (incl. fiber), and select the meal.'}</Text>
 
@@ -422,7 +451,7 @@ export default function Home() {
               </ScrollView>
 
               {/* Fixed footer */}
-              <View style={[styles.reviewFooter, { backgroundColor: colors.surface, borderTopColor: colors.border, shadowColor: colors.text, paddingBottom: Math.max(insets.bottom, 12) }]}>
+              <View style={[styles.reviewFooter, { backgroundColor: colors.surface, borderTopColor: colors.border, shadowColor: colors.text, paddingBottom: SAFE_BOTTOM }]}>
                 <TouchableOpacity onPress={commitAdd} activeOpacity={0.9} style={[styles.primaryCta, { backgroundColor: colors.text }]}>
                   <Text style={[styles.primaryCtaText, { color: colors.bg }]}>Add to {mealType}</Text>
                 </TouchableOpacity>
@@ -438,25 +467,185 @@ export default function Home() {
   );
 }
 
-/* ---------- Empty Today (fun teaching when no meals yet) ---------- */
-function EmptyToday({ colors, onPressScan }: { colors: any; onPressScan: () => void }) {
+/* ---------- Spotlight Overlay with precise FAB "hole" ---------- */
+function SpotlightOverlay({
+  colors,
+  windowWidth,
+  windowHeight,
+  fabRect,
+}: {
+  colors: any;
+  windowWidth: number;
+  windowHeight: number;
+  fabRect: { x: number; y: number; width: number; height: number };
+}) {
+  const fadeAnim = useRef(new Animated.Value(0)).current;
+  const pulseAnim = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    Animated.timing(fadeAnim, { toValue: 1, duration: 700, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+    const pulse = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, { toValue: 1.08, duration: 900, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.timing(pulseAnim, { toValue: 1.0, duration: 900, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+      ])
+    );
+    pulse.start();
+    return () => pulse.stop();
+  }, []);
+
+  const cx = fabRect.x + fabRect.width / 2;
+  const cy = fabRect.y + fabRect.height / 2;
+  const holeR = Math.max(fabRect.width, fabRect.height) * 0.9;
+
   return (
-    <View style={{ marginBottom: 24, gap: 12 }}>
-      <Text style={{ color: colors.text, fontSize: 18, fontWeight: '800' }}>No meals today yet</Text>
-      <View style={{ backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: 16, padding: 16, gap: 10 }}>
-        <Text style={{ color: colors.text, fontWeight: '700' }}>Scan your first meal ✨</Text>
-        <Text style={{ color: colors.muted }}>
-          Snap your plate or pick a photo. We’ll guess the food, fill macros (including fiber), and you can tweak before adding.
+    <Animated.View pointerEvents="none" style={[RNStyleSheet.absoluteFillObject, { opacity: fadeAnim }]}>
+      {/* Dim more strongly now */}
+      <Svg width={windowWidth} height={windowHeight} style={RNStyleSheet.absoluteFillObject}>
+        <Defs>
+          <Mask id="mask" x="0" y="0" width={windowWidth} height={windowHeight}>
+            <Rect x="0" y="0" width={windowWidth} height={windowHeight} fill="#fff" />
+            {/* Hole */}
+            <Circle cx={cx} cy={cy} r={holeR} fill="#000" />
+          </Mask>
+        </Defs>
+        <Rect x="0" y="0" width={windowWidth} height={windowHeight} fill="rgba(0,0,0,0.65)" mask="url(#mask)" />
+      </Svg>
+
+      {/* Pulsing ring (no extra camera icon) */}
+      <Animated.View
+        style={{
+          position: 'absolute',
+          left: cx - (holeR + 8),
+          top: cy - (holeR + 8),
+          width: (holeR + 8) * 2,
+          height: (holeR + 8) * 2,
+          borderRadius: holeR + 8,
+          borderWidth: 3,
+          borderColor: colors.primary,
+          transform: [{ scale: pulseAnim }],
+          shadowColor: colors.primary,
+          shadowOpacity: 0.5,
+          shadowRadius: 12,
+          shadowOffset: { width: 0, height: 0 },
+          elevation: 8,
+          backgroundColor: 'transparent',
+        }}
+      />
+
+      {/* Arrow & text */}
+      <Animated.View
+        style={[
+          styles.arrowContainer,
+          { position: 'absolute', left: Math.max(12, cx - 80), top: cy - (holeR + 52), transform: [{ scale: pulseAnim }] }
+        ]}
+      >
+        <ArrowDownRight size={32} color={colors.primary} strokeWidth={3} />
+      </Animated.View>
+
+      <Animated.View
+        style={[
+          styles.spotlightTextContainer,
+          { position: 'absolute', left: 24, right: 24, top: cy - (holeR + 120), transform: [{ scale: pulseAnim }] }
+        ]}
+      >
+        <Text
+          style={[
+            styles.spotlightText,
+            {
+              color: '#fff', // always visible on dark
+              textShadowColor: 'rgba(0,0,0,0.9)',
+              textShadowOffset: { width: 0, height: 2 },
+              textShadowRadius: 6,
+            },
+          ]}
+        >
+          Tap here to scan your first meal! 📸
         </Text>
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-          <TouchableOpacity onPress={onPressScan} activeOpacity={0.9} style={{ backgroundColor: colors.text, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 12 }}>
-            <Text style={{ color: colors.bg, fontWeight: '800' }}>Open Scanner</Text>
-          </TouchableOpacity>
-          <Text style={{ color: colors.muted, alignSelf: 'center' }}>or tap + to add manually</Text>
+      </Animated.View>
+    </Animated.View>
+  );
+}
+
+/* ---------- Empty State ---------- */
+function EmptyToday({ colors }: { colors: any }) {
+  const fadeAnim = useRef(new Animated.Value(0)).current;
+  const scaleAnim = useRef(new Animated.Value(0.8)).current;
+  const sparkleRotate = useRef(new Animated.Value(0)).current;
+  const slideUpAnim = useRef(new Animated.Value(30)).current;
+
+  useEffect(() => {
+    Animated.parallel([
+      Animated.timing(fadeAnim, { toValue: 1, duration: 800, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+      Animated.spring(scaleAnim, { toValue: 1, tension: 100, friction: 8, useNativeDriver: true }),
+      Animated.timing(slideUpAnim, { toValue: 0, duration: 600, delay: 200, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+    ]).start();
+
+    const sparkleAnimation = Animated.loop(Animated.timing(sparkleRotate, { toValue: 1, duration: 3000, easing: Easing.linear, useNativeDriver: true }));
+    sparkleAnimation.start();
+    return () => sparkleAnimation.stop();
+  }, []);
+
+  const sparkleRotation = sparkleRotate.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] });
+
+  return (
+    <Animated.View style={[styles.emptyContainer, { opacity: fadeAnim, transform: [{ scale: scaleAnim }] }]}>
+      <View style={[styles.emptyHero, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <View style={styles.backgroundElements}>
+          <Animated.View style={[styles.sparkleIcon, { transform: [{ rotate: sparkleRotation }], top: 20, right: 30 }]}>
+            <Sparkles size={24} color={colors.primary} opacity={0.6} />
+          </Animated.View>
+          <Animated.View style={[styles.sparkleIcon, { transform: [{ rotate: sparkleRotation }], bottom: 40, left: 40 }]}>
+            <Sparkles size={18} color={colors.success} opacity={0.4} />
+          </Animated.View>
         </View>
-        <Text style={{ color: colors.muted, fontSize: 12 }}>Tip: Snacks are welcome. Many snacks. We don’t judge. 😄</Text>
+
+        <View style={[styles.illustrationContainer, { backgroundColor: colors.surfaceElev }]}>
+          <LinearGradient
+            colors={[colors.primary + '20', colors.success + '20']}
+            style={styles.illustrationGradient}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+          >
+            <View style={styles.illustrationContent}>
+              <Utensils size={48} color={colors.primary} />
+              <View style={[styles.plusOverlay, { backgroundColor: colors.success }]}>
+                <CameraIcon size={20} color={colors.surface} />
+              </View>
+            </View>
+          </LinearGradient>
+        </View>
+
+        <Animated.View style={[styles.emptyContent, { transform: [{ translateY: slideUpAnim }] }]}>
+          <Text style={[styles.emptyTitle, { color: colors.text }]}>Hey there, foodie! 🍽️</Text>
+          <Text style={[styles.emptySubtitle, { color: colors.muted }]}>
+            Ready to track your nutrition? Just snap a pic and let our AI do the magic!
+          </Text>
+
+          <View style={styles.featureList}>
+            <View style={styles.featureItem}>
+              <Text style={styles.featureEmoji}>🤖</Text>
+              <Text style={[styles.featureText, { color: colors.muted }]}>Smart food detection</Text>
+            </View>
+            <View style={styles.featureItem}>
+              <Text style={styles.featureEmoji}>⚡</Text>
+              <Text style={[styles.featureText, { color: colors.muted }]}>Instant macro breakdown</Text>
+            </View>
+            <View style={styles.featureItem}>
+              <Text style={styles.featureEmoji}>🎯</Text>
+              <Text style={[styles.featureText, { color: colors.muted }]}>Complete nutrition tracking</Text>
+            </View>
+          </View>
+        </Animated.View>
       </View>
-    </View>
+
+      <Animated.View style={[styles.tipContainer, { backgroundColor: colors.surfaceElev, borderColor: colors.border, opacity: fadeAnim }]}>
+        <Text style={styles.tipEmoji}>💡</Text>
+        <Text style={[styles.tipText, { color: colors.muted }]}>
+          <Text style={{ fontWeight: '600', color: colors.text }}>Pro tip:</Text> Better lighting = better recognition!
+        </Text>
+      </Animated.View>
+    </Animated.View>
   );
 }
 
@@ -572,6 +761,7 @@ const styles = StyleSheet.create({
   mealsSection: { marginBottom: 24 },
   mealsHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
   mealsTitle: { fontSize: 18, fontWeight: 'bold' },
+  addButton: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
 
   mealCard: { borderRadius: 16, padding: 16, borderWidth: 1, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 },
   mealContent: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
@@ -585,6 +775,59 @@ const styles = StyleSheet.create({
   mealUnit: { fontSize: 12 },
 
   floatingButton: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.3, shadowRadius: 16, elevation: 8 },
+
+  // Spotlight
+  arrowContainer: {
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 8,
+  },
+  spotlightTextContainer: {
+    alignItems: 'center',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 1,
+    elevation: 8,
+  },
+  spotlightText: {
+    fontSize: 18,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+
+  // Empty State
+  emptyContainer: { marginBottom: 32, gap: 16, paddingTop: 40 },
+  emptyHero: {
+    borderRadius: 24,
+    padding: 32,
+    borderWidth: 1,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 12,
+    elevation: 4,
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  backgroundElements: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
+  sparkleIcon: { position: 'absolute' },
+  illustrationContainer: { width: 120, height: 120, borderRadius: 60, alignSelf: 'center', marginBottom: 24, overflow: 'hidden' },
+  illustrationGradient: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  illustrationContent: { alignItems: 'center', justifyContent: 'center', position: 'relative' },
+  plusOverlay: {
+    position: 'absolute', bottom: -8, right: -8, width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center',
+    shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.7, shadowRadius: 4, elevation: 4,
+  },
+  emptyContent: { alignItems: 'center', gap: 16, marginBottom: 24 },
+  emptyTitle: { fontSize: 24, fontWeight: '800', textAlign: 'center' },
+  emptySubtitle: { fontSize: 16, textAlign: 'center', lineHeight: 22, marginBottom: 8 },
+  featureList: { gap: 12, alignItems: 'flex-start' },
+  featureItem: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  featureEmoji: { fontSize: 18 },
+  featureText: { fontSize: 14, fontWeight: '500' },
+  tipContainer: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 12, borderRadius: 12, borderWidth: 1 },
+  tipEmoji: { fontSize: 16 },
+  tipText: { fontSize: 13, flex: 1, lineHeight: 18 },
 
   // Chooser
   sourceRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingHorizontal: 12, borderRadius: 14, borderWidth: 1 },
@@ -606,4 +849,5 @@ const styles = StyleSheet.create({
   reviewFooter: { position: 'absolute', left: 0, right: 0, bottom: 0, borderTopWidth: 1, paddingHorizontal: 20, paddingTop: 12, shadowOffset: { width: 0, height: -4 }, shadowOpacity: 0.1, shadowRadius: 12, elevation: 8 },
   primaryCta: { paddingVertical: 14, borderRadius: 16, alignItems: 'center' },
   primaryCtaText: { fontWeight: '700', fontSize: 16 },
+  sectionLabel: { fontSize: 16, fontWeight: '700', marginBottom: 4 },
 });

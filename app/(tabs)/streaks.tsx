@@ -2,312 +2,335 @@
 import Card from '@/components/Card';
 import TopBar from '@/components/TopBar';
 import { useTheme } from '@/theme';
-import { Award, Flame, Target, Trophy } from 'lucide-react-native';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import Constants from 'expo-constants';
+import { Award, ChevronDown, Flame, Trophy } from 'lucide-react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Animated,
+  Easing,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View
+} from 'react-native';
 
-/** --- Types --- */
-type Plan = 'gain' | 'lose' | 'maintain';
-type Day = { date: string; hit: boolean; score: number }; // score 0..4 for heatmap intensity
-type Badge = {
-  id: string;
-  title: string;
-  desc: string;
-  plan: Plan | 'any';
-  targetDays: number;     // streak threshold
-  icon: 'trophy' | 'award';
+/* Types from server */
+type StreakDay = { date: string; hit: boolean; score: number }; // score 0..4 (ints)
+type StreakSummary = {
+  range: { start: string; end: string; weeks: number };
+  goals: { caloriesKcal: number };
+  days: StreakDay[];
+  currentStreak: number; // int
+  bestStreak: number;    // int
+  hits7: number;         // int
+  hits30: number;        // int
 };
 
-/** --- Helpers --- */
-const fmtPct = (n: number) => `${Math.round(n * 100)}%`;
+const SERVER =
+  process.env.EXPO_PUBLIC_API_BASE_URL ||
+    (Constants?.expoConfig?.extra as any)?.API_BASE_URL ||
+    'http://localhost:4000';
+  
+
+const BADGE_TIERS = [7, 14, 30, 60, 90, 120];
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+const isEarned = (best: number, tier: number) => best >= tier;
 
-function mixHex(a: string, b: string, t: number) {
-  // tiny hex color mixer (#RRGGBB only)
-  const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
-  const ra = (pa >> 16) & 255, ga = (pa >> 8) & 255, ba = pa & 255;
-  const rb = (pb >> 16) & 255, gb = (pb >> 8) & 255, bb = pb & 255;
-  const r = Math.round(ra + (rb - ra) * t);
-  const g = Math.round(ga + (gb - ga) * t);
-  const b2 = Math.round(ba + (bb - ba) * t);
-  return `#${((1 << 24) + (r << 16) + (g << 8) + b2).toString(16).slice(1)}`;
-}
+export default function StreaksScreen() {
+  const { colors, spacing } = useTheme();
 
-/** --- Fake data seed (replace with real) --- */
-function seedDays(count = 84): Day[] {
-  const today = new Date();
-  const out: Day[] = [];
-  let streak = 0;
-  for (let i = count - 1; i >= 0; i--) {
-    const d = new Date(today);
-    d.setDate(today.getDate() - i);
-    // deterministic-ish fake adherence
-    const good = Math.random() > 0.25 || i < 7; // recent days look good
-    streak = good ? streak + 1 : 0;
-    const score = good ? clamp(Math.floor(Math.random() * 4) + 1, 1, 4) : 0;
-    out.push({ date: d.toISOString().slice(0, 10), hit: good, score });
-  }
-  return out;
-}
+  const [summary, setSummary] = useState<StreakSummary | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
 
-/** --- Screen --- */
-export default function Streaks() {
-  const { colors, spacing, radius } = useTheme();
+  // detect "just earned" badges when we fetch
+  const prevBestRef = useRef<number>(0);
+  const [newlyEarned, setNewlyEarned] = useState<number[] | null>(null);
 
-  // TODO: wire real plan from user data / store
-  const currentPlan: Plan = 'gain';
+  const fetchSummary = useCallback(async () => {
+    try {
+      setErr(null);
+      const r = await fetch(`${SERVER}/v1/streaks/summary?weeks=12`);
+      const json: StreakSummary = await r.json();
 
-  // heatmap days (last 12 weeks)
-  const [days, setDays] = useState<Day[]>(() => seedDays(84));
+      const prevBest = prevBestRef.current ?? 0;
+      const justUnlocked = BADGE_TIERS.filter(t => prevBest < t && json.bestStreak >= t);
+      if (justUnlocked.length) {
+        setNewlyEarned(justUnlocked);
+        setTimeout(() => setNewlyEarned(null), 2400);
+      }
+      prevBestRef.current = json.bestStreak;
 
-  // compute streaks/adherence
-  const { currentStreak, bestStreak, adherence7 } = useMemo(() => {
-    let best = 0, cur = 0; 
-    days.forEach((d) => {
-      if (d.hit) { cur++; best = Math.max(best, cur); } else { cur = 0; }
-    });
-    const last7 = days.slice(-7);
-    const hit7 = last7.filter(d => d.hit).length;
-    return { currentStreak: cur, bestStreak: best, adherence7: hit7 / 7 };
-  }, [days]);
-
-  /** ----- Plan-aware badges & progress ----- */
-  const badges: Badge[] = useMemo(() => ([
-    { id:'b1', title:'Protein Pro',     desc:'Hit your protein target daily', plan:'gain',     targetDays: 7,  icon:'trophy' },
-    { id:'b2', title:'Lean Machine',    desc:'Protein streak of 14 days',     plan:'gain',     targetDays: 14, icon:'award'  },
-    { id:'b3', title:'Calorie Ninja',   desc:'Stay under daily calories',     plan:'lose',     targetDays: 7,  icon:'trophy' },
-    { id:'b4', title:'Cutting Edge',    desc:'Under-cal streak of 14 days',   plan:'lose',     targetDays: 14, icon:'award'  },
-    { id:'b5', title:'Consistency King',desc:'Any plan: no misses',           plan:'any',      targetDays: 7,  icon:'trophy' },
-    { id:'b6', title:'Marathon Mindset',desc:'30 days no excuses',            plan:'any',      targetDays: 30, icon:'award'  },
-  ]), []);
-
-  const relevant = badges.filter(b => b.plan === currentPlan || b.plan === 'any');
-
-  // progress anim for each badge
-  const progressAnims = useRef(Object.fromEntries(relevant.map(b => [b.id, new Animated.Value(0)]))).current;
-  useEffect(() => {
-    relevant.forEach(b => {
-      const pct = clamp(currentStreak / b.targetDays, 0, 1);
-      Animated.timing(progressAnims[b.id], { toValue: pct, duration: 600, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
-    });
-  }, [currentStreak, relevant]);
-
-  /** ----- Confetti (emoji) when crossing a threshold ----- */
-  const [justWon, setJustWon] = useState<string | null>(null);
-  const confetti = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    if (!justWon) return;
-    confetti.setValue(0);
-    Animated.timing(confetti, { toValue: 1, duration: 1200, easing: Easing.out(Easing.quad), useNativeDriver: true }).start(() => setJustWon(null));
-  }, [justWon]);
-
-  /** ----- Log today (optimistic) ----- */
-  const onLogToday = () => {
-    const today = new Date().toISOString().slice(0, 10);
-    // if today already logged, toggle off for demo
-    const idx = days.findIndex(d => d.date === today);
-    if (idx >= 0) {
-      const copy = [...days];
-      copy[idx] = { ...copy[idx], hit: !copy[idx].hit, score: copy[idx].hit ? 0 : 3 };
-      setDays(copy);
-    } else {
-      // append today
-      setDays(prev => [...prev.slice(1), { date: today, hit: true, score: 3 }]);
+      setSummary(json);
+    } catch {
+      setErr('Could not load your streak.');
+    } finally {
+      setLoading(false);
     }
+  }, []);
 
-    // check if we crossed any thresholds
-    const newStreak = (() => {
-      let s = 0;
-      const all = idx >= 0 ? days.map((d, i) => (i === idx ? { ...d, hit: !d.hit } : d)) : [...days.slice(1), { date: today, hit: true, score: 3 }];
-      for (let i = all.length - 1; i >= 0; i--) { if (all[i].hit) s++; else break; }
-      return s;
-    })();
+  // 1) Fetch once when the component mounts
+  useEffect(() => { fetchSummary(); }, [fetchSummary]);
 
-    const hitBadge = relevant.find(b => newStreak === b.targetDays);
-    if (hitBadge) setJustWon(hitBadge.id);
+  // 2) Fetch again every time the screen gains focus
+  useFocusEffect(useCallback(() => { fetchSummary(); }, [fetchSummary]));
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    await fetchSummary();
+    setRefreshing(false);
   };
 
-  /** ----- Heatmap grid (GitHub-ish) ----- */
-  const Heatmap = () => {
-    // 12 weeks → 12 columns x 7 rows
-    const weeks = 12;
-    const start = days.length - weeks * 7;
-    const view = days.slice(start);
-    const cols: Day[][] = [];
-    for (let c = 0; c < weeks; c++) cols.push(view.slice(c * 7, c * 7 + 7));
-
-    const levels = [0, 1, 2, 3, 4];
-    const palette = levels.map(l => l === 0 ? colors.surfaceElev : mixHex(colors.surfaceElev, colors.primary, l / 4));
-
-    return (
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingVertical: spacing(1), paddingRight: spacing(1) }}>
-        <View style={{ flexDirection: 'row', gap: 6 }}>
-          {cols.map((week, wi) => (
-            <View key={wi} style={{ gap: 6 }}>
-              {week.map((d, di) => (
-                <View
-                  key={`${wi}-${di}`}
-                  accessibilityLabel={`Day ${d.date} ${d.hit ? 'completed' : 'missed'}`}
-                  style={{
-                    width: 14, height: 14, borderRadius: 4,
-                    backgroundColor: palette[d.score],
-                    borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border,
-                  }}
-                />
-              ))}
-            </View>
-          ))}
-        </View>
-      </ScrollView>
-    );
-  };
-
-  /** ----- Badge row component ----- */
-  const BadgeRow = ({ badge }: { badge: Badge }) => {
-    const a = progressAnims[badge.id] as Animated.Value;
-    const pctText = a.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] });
-    const barW = a.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] });
-
-    const remain = Math.max(0, badge.targetDays - currentStreak);
-    const close = remain === 0;
-
-    return (
-      <View style={[styles.badgeRow, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <View style={[styles.badgeIcon, { backgroundColor: colors.surfaceElev }]}>
-            {badge.icon === 'trophy' ? <Trophy size={18} color={colors.primary} /> : <Award size={18} color={colors.primary} />}
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={{ color: colors.text, fontWeight: '800' }}>{badge.title}</Text>
-            <Text style={{ color: colors.muted, marginTop: 2 }}>{badge.desc}</Text>
-          </View>
-        </View>
-
-        <View style={{ height: 10, backgroundColor: colors.surfaceElev, borderRadius: 999, overflow: 'hidden', marginTop: 12 }}>
-          <Animated.View style={{ height: 10, width: barW, backgroundColor: colors.primary }} />
-        </View>
-
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 6 }}>
-          <Text style={{ color: colors.muted, fontSize: 12 }}>0</Text>
-          <Animated.Text style={{ color: colors.muted, fontSize: 12 }}>{pctText}</Animated.Text>
-          <Text style={{ color: colors.muted, fontSize: 12 }}>{badge.targetDays}d</Text>
-        </View>
-
-        <Text style={{ color: close ? colors.success : colors.muted, marginTop: 8, fontWeight: '700' }}>
-          {close ? 'Badge ready! Log today to claim 🎉' :
-           remain <= 3 ? `So close — ${remain} day${remain>1?'s':''} left!` :
-           `Keep going — ${remain} days to go`}
-        </Text>
-      </View>
-    );
-  };
-
-  /** ----- Flame pulse anim ----- */
-  const flame = useRef(new Animated.Value(0)).current;
+  // Flame idle animation
+  const flameAnim = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     Animated.loop(
       Animated.sequence([
-        Animated.timing(flame, { toValue: 1, duration: 900, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
-        Animated.timing(flame, { toValue: 0, duration: 900, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+        Animated.timing(flameAnim, { toValue: 1, duration: 900, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+        Animated.timing(flameAnim, { toValue: 0, duration: 900, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
       ])
     ).start();
   }, []);
+  const flameScale = flameAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 1.08] });
+  const flameOpacity = flameAnim.interpolate({ inputRange: [0, 1], outputRange: [0.85, 1] });
 
-  const flameScale = flame.interpolate({ inputRange: [0, 1], outputRange: [1, 1.08] });
-  const flameOpacity = flame.interpolate({ inputRange: [0, 1], outputRange: [0.8, 1] });
+  const best = summary?.bestStreak ?? 0;
+  const current = summary?.currentStreak ?? 0;
 
-  /** ----- Render ----- */
+  const earned = useMemo(() => BADGE_TIERS.filter(t => isEarned(best, t)), [best]);
+
+  // Collapsible “All badges”
+  const [showAll, setShowAll] = useState(false);
+  const collapse = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(collapse, { toValue: showAll ? 1 : 0, duration: 250, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
+  }, [showAll]);
+  const maxH = collapse.interpolate({ inputRange: [0, 1], outputRange: [0, 1000] });
+  const chevronRot = collapse.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '180deg'] });
+
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ padding: spacing(2), paddingBottom: spacing(8) }}>
-      <TopBar title="Streaks" subtitle="Keep it going 🔥" />
+    <ScrollView
+      style={{ flex: 1, backgroundColor: colors.bg }}
+      contentContainerStyle={{ padding: spacing(2), paddingBottom: spacing(8) }}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
+    >
+      <TopBar title="Streaks" subtitle="Consistency made simple" />
 
-      {/* Hero: current streak */}
+      {/* Earned badges first */}
+      <Card title="Your badges">
+        {!!(newlyEarned?.length) && <Celebration colors={colors} tiers={newlyEarned} />}
+        {earned.length === 0 && !loading ? (
+          <Text style={{ color: colors.muted }}>No badges yet—keep the flame going 🔥</Text>
+        ) : (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+            {earned.map(tier => <EarnedBadge key={`earned-${tier}`} colors={colors} tier={tier} />)}
+          </View>
+        )}
+      </Card>
+
+      {/* Hero */}
       <View style={[styles.hero, { backgroundColor: colors.surface, borderColor: colors.border, shadowColor: colors.text }]}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
           <View>
             <Text style={{ color: colors.muted, fontWeight: '700' }}>Current Streak</Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 6 }}>
               <Animated.View style={{ transform: [{ scale: flameScale }], opacity: flameOpacity }}>
                 <Flame size={28} color={colors.primary} />
               </Animated.View>
-              <Text style={{ color: colors.text, fontSize: 36, fontWeight: '900' }}>{currentStreak} days</Text>
+              <Text style={{ color: colors.text, fontSize: 36, fontWeight: '900' }}>
+                {loading ? '—' : `${current} days`}
+              </Text>
             </View>
-            <Text style={{ color: colors.muted, marginTop: 6 }}>Best: {bestStreak} days</Text>
-          </View>
-
-          <Pressable
-            onPress={onLogToday}
-            style={({ pressed }) => [
-              styles.logBtn,
-              { backgroundColor: colors.text, opacity: pressed ? 0.9 : 1 },
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel="Log today as completed"
-            hitSlop={8}
-          >
-            <Text style={{ color: colors.bg, fontWeight: '800' }}>I did today</Text>
-          </Pressable>
-        </View>
-
-        {/* adherence chip */}
-        <View style={[styles.chipRow, { marginTop: 14 }]}>
-          <View style={[styles.chip, { backgroundColor: colors.surfaceElev }]}>
-            <Target size={14} color={colors.success} />
-            <Text style={{ color: colors.muted, fontWeight: '700', marginLeft: 6 }}>
-              7-day adherence: <Text style={{ color: colors.text }}>{fmtPct(adherence7)}</Text>
+            <Text style={{ color: colors.muted, marginTop: 6 }}>
+              Best streak: <Text style={{ color: colors.text, fontWeight: '700' }}>{loading ? '—' : best}</Text> days
             </Text>
+          </View>
+          <View style={{ alignItems: 'flex-end' }}>
+            <MiniMetric colors={colors} label="Last 7"  value={`${summary?.hits7 ?? 0} / 7`} />
+            <MiniMetric colors={colors} label="Last 30" value={`${summary?.hits30 ?? 0} / 30`} />
           </View>
         </View>
       </View>
 
-      {/* GitHub-style heatmap */}
-      <Card title="Your consistency grid">
-        <Heatmap />
+      {/* Heatmap */}
+      <Card title="Consistency grid">
+        <Heatmap colors={colors} days={summary?.days} />
         <Text style={{ color: colors.muted, fontSize: 12, marginTop: 6 }}>
-          Darker = more “on-target” days. Tap “I did today” to keep the flame alive.
+          Darker = closer to your calorie goal ({summary?.goals.caloriesKcal ?? '—'} kcal).
         </Text>
       </Card>
 
-      {/* Plan-aware badges */}
-      <Card title="Badges on your path">
-        <Text style={{ color: colors.muted, marginBottom: 12 }}>
-          Plan: <Text style={{ color: colors.text, fontWeight: '800', textTransform: 'capitalize' }}>{currentPlan}</Text>
-        </Text>
-        <View style={{ gap: 12 }}>
-          {relevant.map((b) => <BadgeRow key={b.id} badge={b} />)}
-        </View>
+      {/* All badges (toggle) */}
+      <Card
+        title="All badges"
+        action={
+          <TouchableOpacity onPress={() => setShowAll(s => !s)} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Text style={{ color: colors.primary, fontWeight: '700' }}>{showAll ? 'Hide' : 'Show'}</Text>
+            <Animated.View style={{ transform: [{ rotate: chevronRot }] }}>
+              <ChevronDown size={16} color={colors.primary} />
+            </Animated.View>
+          </TouchableOpacity>
+        }
+      >
+        <Animated.View style={{ overflow: 'hidden', maxHeight: maxH }}>
+          <View style={{ gap: 12, paddingTop: 6 }}>
+            {BADGE_TIERS.map(tier => (
+              <BadgeRow key={`all-${tier}`} colors={colors} tier={tier} best={best} current={current} />
+            ))}
+          </View>
+        </Animated.View>
       </Card>
 
-      {/* Confetti overlay when a badge threshold hits */}
-      {justWon && (
-        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-          {Array.from({ length: 12 }).map((_, i) => {
-            const drop = confetti.interpolate({ inputRange: [0, 1], outputRange: [-50, 600] });
-            const drift = confetti.interpolate({ inputRange: [0, 1], outputRange: [0, (i % 2 === 0 ? 1 : -1) * 60] });
-            const opacity = confetti.interpolate({ inputRange: [0, 0.1, 1], outputRange: [0, 1, 0] });
-            return (
-              <Animated.Text
-                key={i}
-                style={{
-                  position: 'absolute',
-                  left: 20 + (i * 28) % 300,
-                  top: -20,
-                  transform: [{ translateY: drop }, { translateX: drift }, { rotate: `${(i * 37) % 360}deg` }],
-                  opacity,
-                  fontSize: 24,
-                }}
-              >
-                {['🎉','✨','🏆','🔥','💪','🥇'][i % 6]}
-              </Animated.Text>
-            );
-          })}
-        </View>
-      )}
+      {!!err && <Text style={{ color: colors.muted, marginTop: spacing(1) }}>{err}</Text>}
     </ScrollView>
   );
 }
 
-/** --- Styles --- */
+/* ------- UI bits ------- */
+function MiniMetric({ colors, label, value }: { colors: any; label: string; value: string }) {
+  return (
+    <View style={{ alignItems: 'flex-end', marginBottom: 6 }}>
+      <Text style={{ color: colors.muted, fontSize: 12 }}>{label}</Text>
+      <Text style={{ color: colors.text, fontWeight: '800', fontSize: 16 }}>{value}</Text>
+    </View>
+  );
+}
+function EarnedBadge({ colors, tier }: { colors: any; tier: number }) {
+  return (
+    <View style={[styles.earned, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+      <View style={[styles.earnedIcon, { backgroundColor: colors.surfaceElev }]}>
+        {tier >= 30 ? <Trophy size={18} color={colors.primary} /> : <Award size={18} color={colors.primary} />}
+      </View>
+      <Text style={{ color: colors.text, fontWeight: '800' }}>{tier}-day</Text>
+      <Text style={{ color: colors.muted, fontSize: 12 }}>Completed 🎉</Text>
+    </View>
+  );
+}
+function BadgeRow({ colors, tier, best, current }: { colors: any; tier: number; best: number; current: number }) {
+  const earned = isEarned(best, tier);
+  const value = clamp(current, 0, tier);
+  const w = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const pct = tier === 0 ? 0 : value / tier;
+    Animated.timing(w, { toValue: pct, duration: 400, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
+  }, [value, tier]);
+  const barW = w.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] });
+  const Icon = tier >= 30 ? Trophy : Award;
+
+  return (
+    <View style={[styles.badge, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <View style={[styles.badgeIcon, { backgroundColor: colors.surfaceElev }]}>
+          <Icon size={18} color={colors.primary} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: colors.text, fontWeight: '800' }}>{tier}-day streak</Text>
+          <Text style={{ color: colors.muted, marginTop: 2 }}>{earned ? `Completed 🎉` : `${value} / ${tier} days`}</Text>
+        </View>
+      </View>
+      {!earned && (
+        <View style={{ height: 10, backgroundColor: colors.surfaceElev, borderRadius: 999, overflow: 'hidden', marginTop: 12 }}>
+          <Animated.View style={{ height: 10, width: barW, backgroundColor: colors.primary }} />
+        </View>
+      )}
+    </View>
+  );
+}
+function Celebration({ colors, tiers }: { colors: any; tiers: number[] }) {
+  const scale = useRef(new Animated.Value(0.9)).current;
+  const opacity = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.parallel([
+      Animated.spring(scale, { toValue: 1, useNativeDriver: true }),
+      Animated.timing(opacity, { toValue: 1, duration: 250, useNativeDriver: true }),
+    ]).start();
+  }, []);
+  return (
+    <Animated.View
+      style={[
+        styles.celebrate,
+        { backgroundColor: colors.surfaceElev, borderColor: colors.border, transform: [{ scale }], opacity }
+      ]}
+    >
+      <View style={[styles.celebrateIcon, { backgroundColor: colors.surface }]}>
+        <Trophy size={18} color={colors.primary} />
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text style={{ color: colors.text, fontWeight: '800' }}>New badge unlocked!</Text>
+        <Text style={{ color: colors.muted, marginTop: 2 }}>{tiers.map(t => `${t}-day`).join(', ')} streak</Text>
+      </View>
+      <Text style={{ fontSize: 18 }}>🎉</Text>
+    </Animated.View>
+  );
+}
+
+/* Heatmap */
+function Heatmap({ colors, days }: { colors: any; days?: StreakDay[] }) {
+  const grid = useMemo(() => {
+    const view = days ?? [];
+    const cols: StreakDay[][] = [];
+    for (let i = 0; i < view.length; i += 7) cols.push(view.slice(i, i + 7));
+    return cols;
+  }, [days]);
+
+  const palette = useMemo(() => {
+    const mixHex = (a: string, b: string, t: number) => {
+      const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
+      const ra = (pa >> 16) & 255, ga = (pa >> 8) & 255, ba = pa & 255;
+      const rb = (pb >> 16) & 255, gb = (pb >> 8) & 255, bb = pb & 255;
+      const r = Math.round(ra + (rb - ra) * t);
+      const g = Math.round(ga + (gb - ga) * t);
+      const b2 = Math.round(ba + (bb - ba) * t);
+      return `#${((1 << 24) + (r << 16) + (g << 8) + b2).toString(16).slice(1)}`;
+    };
+    return [0, 1, 2, 3, 4].map(l => (l === 0 ? colors.surfaceElev : mixHex(colors.surfaceElev, colors.primary, l / 4)));
+  }, [colors]);
+
+  if (!days) {
+    return (
+      <View style={{ flexDirection: 'row', gap: 6, paddingVertical: 8 }}>
+        {Array.from({ length: 12 }).map((_, c) => (
+          <View key={c} style={{ gap: 6 }}>
+            {Array.from({ length: 7 }).map((__, r) => (
+              <View key={`${c}-${r}`} style={{ width: 14, height: 14, borderRadius: 4, backgroundColor: colors.surfaceElev }} />
+            ))}
+          </View>
+        ))}
+      </View>
+    );
+  }
+
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingVertical: 8, paddingRight: 4 }}>
+      <View style={{ flexDirection: 'row', gap: 6 }}>
+        {grid.map((week, wi) => (
+          <View key={wi} style={{ gap: 6 }}>
+            {week.map((d, di) => (
+              <View
+                key={`${wi}-${di}`}
+                accessibilityLabel={`Day ${d.date} ${d.hit ? 'completed' : 'missed'}`}
+                style={{
+                  width: 14,
+                  height: 14,
+                  borderRadius: 4,
+                  backgroundColor: palette[d.score],
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: colors.border,
+                }}
+              />
+            ))}
+          </View>
+        ))}
+      </View>
+    </ScrollView>
+  );
+}
+
+/* Styles */
 const styles = StyleSheet.create({
   hero: {
     borderWidth: 1,
@@ -319,14 +342,27 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 2,
   },
-  logBtn: {
-    paddingHorizontal: 14,
+  earned: {
+    borderWidth: 1,
+    borderRadius: 14,
     paddingVertical: 10,
-    borderRadius: 12,
+    paddingHorizontal: 12,
+    minWidth: 110,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
   },
-  chipRow: { flexDirection: 'row', gap: 8 },
-  chip: { flexDirection: 'row', alignItems: 'center', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8 },
-
-  badgeRow: { borderWidth: 1, borderRadius: 16, padding: 12 },
+  earnedIcon: { width: 28, height: 28, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  badge: { borderWidth: 1, borderRadius: 16, padding: 12 },
   badgeIcon: { width: 32, height: 32, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  celebrate: {
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 10,
+  },
+  celebrateIcon: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
 });
